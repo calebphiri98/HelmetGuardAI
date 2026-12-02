@@ -34,7 +34,6 @@ class BrowserSessions:
     MAX = 4
     MIN_INTERVAL = .4
     START_LIMIT = 12
-    PUBLIC_MAX_AGE = 120
 
     def __init__(self):
         self.sessions = {}
@@ -42,7 +41,7 @@ class BrowserSessions:
         self.starts = deque()
 
     def expired(self, s, t):
-        return t-s.last > self.TTL or (s.public and t-s.created >= self.PUBLIC_MAX_AGE)
+        return t-s.last > self.TTL
 
     def prune(self, t):
         for token, s in list(self.sessions.items()):

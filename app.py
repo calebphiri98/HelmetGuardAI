@@ -30,7 +30,7 @@ log = logging.getLogger('helmetguard')
 PRODUCTION = os.getenv('APP_ENV','local').lower() == 'production'
 ORIGIN = os.getenv('APP_ORIGIN','').rstrip('/')
 HOST = urlsplit(ORIGIN).netloc if ORIGIN else ''
-# Public demo: no access code. Public camera evidence is opt-in, not stored by default.
+# Public access: no access code. Public camera evidence is opt-in, not stored by default.
 PUBLIC_INCIDENTS = os.getenv('HELMETGUARD_PUBLIC_INCIDENTS','false').strip().lower() == 'true'
 if PRODUCTION:
     parsed = urlsplit(ORIGIN)
@@ -590,7 +590,7 @@ def health():
 def browser_config():
     return {'production':PRODUCTION,'code_required':False,
             'save_incidents':not PRODUCTION or PUBLIC_INCIDENTS,
-            'max_session_seconds':browser_sessions.PUBLIC_MAX_AGE if PRODUCTION else None}
+            'max_session_seconds':None}
 
 class BrowserStart(BaseModel):
     consent:bool=False
@@ -601,7 +601,7 @@ def browser_start(value:BrowserStart):
     token=browser_sessions.create(public=PRODUCTION)
     if token is None: raise HTTPException(429,'Checkpoint capacity reached. Stop unused sessions and try again shortly.')
     return {'session':token,'expires_in':browser_sessions.TTL,
-            'max_session_seconds':browser_sessions.PUBLIC_MAX_AGE if PRODUCTION else None}
+            'max_session_seconds':None}
 
 def browser_token(request):
     token=request.headers.get('X-Checkpoint-Session','')
