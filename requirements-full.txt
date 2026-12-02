@@ -1,0 +1,3 @@
+-r requirements-web.txt
+ultralytics==8.4.224
+opencv-python==5.1.0.95
