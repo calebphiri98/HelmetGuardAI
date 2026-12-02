@@ -70,11 +70,12 @@ class BrowserTests(unittest.TestCase):
         registry=BrowserSessions()
         with patch('browser_sessions.time.monotonic',return_value=100):
             token=registry.create(public=True)
-        for t in (150,210):
+        for t in range(150, 701, 50):
             with patch('browser_sessions.time.monotonic',return_value=t):
                 s,code=registry.acquire(token);self.assertEqual(code,200);registry.finish(s)
-        with patch('browser_sessions.time.monotonic',return_value=220):
+        with patch('browser_sessions.time.monotonic',return_value=791):
             self.assertEqual(registry.acquire(token)[1],401)
+            self.assertIsNotNone(registry.create(public=True))
 
     def test_slow_browser_confirmation(self):
         check=BrowserEntryCheck(); shape=(80,80,3)
@@ -92,10 +93,10 @@ class BrowserTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict('os.environ',{'HELMETGUARD_DB':'sqlite','HELMETGUARD_CHECKPOINT_CODE':'old-value-ignored'}), patch.object(hg,'DATA',Path(tmp)), patch.object(hg.browser_sessions,'MIN_INTERVAL',0), TestClient(hg.app) as c:
             with patch.object(hg,'PRODUCTION',True),patch.object(hg,'PUBLIC_INCIDENTS',False),patch.object(hg,'ALLOWED_ORIGINS',{'https://example.test'}):
                 headers={'Origin':'https://example.test'}
-                config=c.get('/api/browser/config').json();self.assertFalse(config['code_required']);self.assertFalse(config['save_incidents'])
+                config=c.get('/api/browser/config').json();self.assertFalse(config['code_required']);self.assertFalse(config['save_incidents']);self.assertIsNone(config['max_session_seconds'])
                 self.assertEqual(c.post('/api/browser/start',json={'consent':True}).status_code,403)
                 self.assertEqual(c.post('/api/browser/start',json={'consent':False},headers=headers).status_code,400)
-                r=c.post('/api/browser/start',json={'consent':True},headers=headers);self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['max_session_seconds'],120)
+                r=c.post('/api/browser/start',json={'consent':True},headers=headers);self.assertEqual(r.status_code,200,r.text);self.assertIsNone(r.json()['max_session_seconds'])
                 headers.update({'Content-Type':'image/jpeg','X-Checkpoint-Session':r.json()['session']})
                 raw=cv2.imencode('.jpg',np.zeros((80,80,3),np.uint8))[1].tobytes()
                 def fake(frame,cfg):
