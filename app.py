@@ -3,7 +3,7 @@ import os
 os.environ.setdefault('OPENCV_VIDEOIO_PRIORITY_MSMF','0' if os.name=='nt' else '1000')
 os.environ.setdefault('YOLO_OFFLINE','true')
 os.environ.setdefault('YOLO_AUTOINSTALL','false')
-import base64, csv, hashlib, hmac, io, json, logging, math, threading, time, uuid
+import csv, hashlib, io, json, logging, math, threading, time, uuid
 from urllib.parse import urlsplit
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -30,13 +30,12 @@ log = logging.getLogger('helmetguard')
 PRODUCTION = os.getenv('APP_ENV','local').lower() == 'production'
 ORIGIN = os.getenv('APP_ORIGIN','').rstrip('/')
 HOST = urlsplit(ORIGIN).netloc if ORIGIN else ''
-ACCESS_CODE = os.getenv('HELMETGUARD_CHECKPOINT_CODE','')
+# Public demo: no access code. Public camera evidence is opt-in, not stored by default.
+PUBLIC_INCIDENTS = os.getenv('HELMETGUARD_PUBLIC_INCIDENTS','false').strip().lower() == 'true'
 if PRODUCTION:
     parsed = urlsplit(ORIGIN)
     if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment or parsed.port:
         raise RuntimeError('Set APP_ORIGIN to the exact public HTTPS origin (no path or port).')
-    if len(ACCESS_CODE) < 16:
-        raise RuntimeError('Set HELMETGUARD_CHECKPOINT_CODE to a private random value of at least 16 characters.')
 ALLOWED_ORIGINS = {ORIGIN} if PRODUCTION else {'http://127.0.0.1:8765','http://localhost:8765'}
 BROWSER_MAX_BYTES = 512*1024
 browser_sessions = BrowserSessions()
@@ -589,20 +588,20 @@ def health():
 
 @app.get('/api/browser/config')
 def browser_config():
-    return {'production':PRODUCTION,'code_required':bool(ACCESS_CODE)}
+    return {'production':PRODUCTION,'code_required':False,
+            'save_incidents':not PRODUCTION or PUBLIC_INCIDENTS,
+            'max_session_seconds':browser_sessions.PUBLIC_MAX_AGE if PRODUCTION else None}
 
 class BrowserStart(BaseModel):
-    code:str=Field(default='',max_length=256)
     consent:bool=False
 
 @app.post('/api/browser/start')
 def browser_start(value:BrowserStart):
     if not value.consent: raise HTTPException(400,'Consent to camera processing is required.')
-    if ACCESS_CODE and not hmac.compare_digest(value.code.encode(),ACCESS_CODE.encode()):
-        raise HTTPException(403,'Incorrect checkpoint access code.')
-    token=browser_sessions.create()
+    token=browser_sessions.create(public=PRODUCTION)
     if token is None: raise HTTPException(429,'Checkpoint capacity reached. Stop unused sessions and try again shortly.')
-    return {'session':token,'expires_in':browser_sessions.TTL}
+    return {'session':token,'expires_in':browser_sessions.TTL,
+            'max_session_seconds':browser_sessions.PUBLIC_MAX_AGE if PRODUCTION else None}
 
 def browser_token(request):
     token=request.headers.get('X-Checkpoint-Session','')
@@ -632,10 +631,11 @@ def process_browser_frame(token, raw):
         canvas,result=detector.predict(frame,cfg)
         t=time.monotonic()
         changed=s.check.update(result,frame.shape,t)
-        if changed and s.check.state=='denied' and t-s.last_incident>=cfg['incident_interval']:
+        if (not s.public or PUBLIC_INCIDENTS) and changed and s.check.state=='denied' and t-s.last_incident>=cfg['incident_interval']:
             if save_incident('entry',result,canvas,cfg): s.last_incident=t
         s.seq+=1
-        return {**s.check.snapshot(time.monotonic()),**result,'seq':s.seq,'jpeg':base64.b64encode(jpg(canvas)).decode('ascii')}
+        return {**s.check.snapshot(time.monotonic()),**result,'seq':s.seq,
+                'width':int(frame.shape[1]),'height':int(frame.shape[0])}
     except HTTPException: raise
     except storage.DatabaseError: raise
     except Exception:
