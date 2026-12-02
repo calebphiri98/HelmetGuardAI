@@ -39,7 +39,7 @@ function announce(state){
 }
 
 let stream=null,token=null,controller=null,configReady=false,config=null;
-let validUntil=0,overlayUntil=0,sessionUntil=0,failures=0,lastSeq=-1;
+let validUntil=0,overlayUntil=0,failures=0,lastSeq=-1;
 const MAX_APPROVAL_AGE=6000, MAX_RESPONSE_AGE=15000, MAX_OVERLAY_AGE=2500;
 const canvas=document.createElement('canvas');
 async function request(path,options={}){
@@ -54,7 +54,7 @@ function clearOverlay(){const el=$('detection-overlay');el.hidden=true;overlayUn
 function preview(on){$('capture').hidden=!on;$('placeholder').hidden=on;$('target').hidden=!on;$('live-tag').hidden=!on;if(!on)clearOverlay();}
 function closeTracks(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('capture').srcObject=null}
 function endSession(old){if(old)fetch('/api/browser/stop',{method:'POST',headers:{'X-Checkpoint-Session':old},keepalive:true}).catch(()=>{})}
-function stop(){epoch++;active=false;requesting=false;clearTimeout(timer);controller?.abort();controller=null;endSession(token);token=null;closeTracks();silence();show('waiting');preview(false);validUntil=0;lastFresh=0;sessionUntil=0;cameraState('Camera off');status('Waiting for camera.');buttons()}
+function stop(){epoch++;active=false;requesting=false;clearTimeout(timer);controller?.abort();controller=null;endSession(token);token=null;closeTracks();silence();show('waiting');preview(false);validUntil=0;lastFresh=0;cameraState('Camera off');status('Waiting for camera.');buttons()}
 function renderOverlay(s,age){
   clearOverlay();
   // Do not paint boxes from an old image onto a newer moving live feed.
@@ -91,7 +91,6 @@ async function capture(version){
   if(!active||version!==epoch)return;
   let delay=500;
   try{
-    if(sessionUntil&&performance.now()>=sessionUntil){stop();message('Demo session ended. Click Start check to try again.');return}
     const video=$('capture');if(video.readyState<2||!video.videoWidth){transient('Waiting for camera frames…');delay=750;return}
     const scale=Math.min(1,640/Math.max(video.videoWidth,video.videoHeight));canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);
     const started=performance.now();canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
@@ -101,11 +100,10 @@ async function capture(version){
     const c=new AbortController();controller=c;const deadline=setTimeout(()=>c.abort(),20000);
     let s;try{s=await request('frame',{method:'POST',headers:{'Content-Type':'image/jpeg','X-Checkpoint-Session':token},body:blob,signal:c.signal})}finally{clearTimeout(deadline);if(controller===c)controller=null}
     if(!active||version!==epoch)return;
-    if(sessionUntil&&performance.now()>=sessionUntil){stop();message('Demo session ended. Click Start check to try again.');return}
     failures=0;consume(s,started);
   }catch(e){
     if(!active||version!==epoch)return;
-    if(e.status===401){stop();message('Session ended. Click Start check to try again.');return}
+    if(e.status===401){stop();message('Camera session expired or the server restarted. Click Start check to reconnect.');return}
     failures++;delay=Math.min(3000,700*2**Math.min(failures,2));
     transient([409,429,503].includes(e.status)?'AI server busy. Retrying automatically…':'AI connection delayed. Retrying automatically…');
   }finally{if(active&&version===epoch)timer=setTimeout(()=>capture(version),delay)}
@@ -126,9 +124,9 @@ $('start').onclick=async()=>{
     const c=new AbortController();controller=c;const deadline=setTimeout(()=>c.abort(),20000);
     let s;try{s=await request('start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({consent:true}),signal:c.signal})}finally{clearTimeout(deadline);if(controller===c)controller=null}
     if(version!==epoch){endSession(s.session);return}
-    token=s.session;lastEvent=0;lastSeq=-1;lastFresh=0;validUntil=0;failures=0;sessionUntil=s.max_session_seconds?performance.now()+s.max_session_seconds*1000:0;active=true;requesting=false;buttons();show('checking');status('AI checking. Hold still briefly.');
+    token=s.session;lastEvent=0;lastSeq=-1;lastFresh=0;validUntil=0;failures=0;active=true;requesting=false;buttons();show('checking');status('AI checking. Hold still briefly.');
     await audio;if(version===epoch&&active)capture(version);
-  }catch(e){if(version===epoch){stop();message(e.status===429?'Demo capacity reached. Please try again shortly.':e.message||'Camera permission denied.')}}
+  }catch(e){if(version===epoch){stop();message(e.status===429?'All camera sessions are currently busy. Please try again shortly.':e.message||'Camera permission denied.')}}
   finally{if(version===epoch){requesting=false;buttons()}}
 };
 $('stop').onclick=stop;
@@ -137,7 +135,6 @@ $('admin-link').onclick=()=>stop();window.addEventListener('pagehide',stop);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(active||requesting)){stop();message('Camera stopped when this page was hidden. Click Start check to resume.')}});
 setInterval(()=>{
   if(!active)return;
-  if(sessionUntil&&performance.now()>=sessionUntil){stop();message('Demo session ended. Click Start check to try again.');return}
   expireDecision();if(overlayUntil&&performance.now()>overlayUntil)clearOverlay();
 },250);
-buttons();request('config').then(s=>{config=s;configReady=true;$('consent-text').textContent=s.save_incidents?'I agree to camera processing. Sampled frames are sent to the application server; potential violation photographs may be saved for administrator review.':'I agree to camera processing. Sampled frames are sent to the application server for analysis; this public demo does not save incident photographs or records.';if(s.max_session_seconds)status('Public demo · up to '+s.max_session_seconds+' seconds per check.');buttons()}).catch(e=>message('Cannot connect to the application. '+e.message));
+buttons();request('config').then(s=>{config=s;configReady=true;$('consent-text').textContent=s.save_incidents?'I agree to camera processing. Sampled frames are sent to the application server; potential violation photographs may be saved for administrator review.':'I agree to camera processing. Sampled frames are sent to the application server for analysis; public entrance checks do not save incident photographs or records.';buttons()}).catch(e=>message('Cannot connect to the application. '+e.message));
