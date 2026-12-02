@@ -8,7 +8,7 @@ import admin_auth as auth
 
 class Smoke(unittest.TestCase):
     def test_workflow(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(hg,'DATA',Path(tmp)):
+        with patch.dict('os.environ', {'HELMETGUARD_DB':'sqlite'}), tempfile.TemporaryDirectory() as tmp, patch.object(hg,'DATA',Path(tmp)):
             hg.settings=hg.Settings(); hg.work.update(kind=None,id=None)
             def fake(frame,cfg):
                 return frame.copy(),{'heads':1,'helmets':0,'detections':[{'box':[1,1,10,10],'confidence':.9,'class':0,'label':'head'}],'inference_ms':10.0}

@@ -63,7 +63,7 @@ class FakeCapture:
 
 class EntryAPI(unittest.TestCase):
     def test_entrance_api(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(hg,'DATA',Path(tmp)):
+        with patch.dict('os.environ', {'HELMETGUARD_DB':'sqlite'}), tempfile.TemporaryDirectory() as tmp, patch.object(hg,'DATA',Path(tmp)):
             hg.settings=hg.Settings(confidence=.8,image_size=416); hg.work.update(kind=None,id=None)
             hg.camera.update(state='idle',mode=None,error=None); hg.entry_check.reset()
             observed=[]

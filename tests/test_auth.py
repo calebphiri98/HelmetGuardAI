@@ -7,7 +7,7 @@ import admin_auth as auth
 
 class Access(unittest.TestCase):
     def test_admin_boundary(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(hg,'DATA',Path(tmp)):
+        with patch.dict('os.environ', {'HELMETGUARD_DB':'sqlite'}), tempfile.TemporaryDirectory() as tmp, patch.object(hg,'DATA',Path(tmp)):
             with TestClient(hg.app) as c:
                 # Simulate an existing installation: incident records survive migration/setup.
                 with hg.db() as db:
