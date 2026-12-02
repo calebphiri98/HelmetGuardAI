@@ -10,7 +10,9 @@ const fakeAudio={state:'running',destination:{},createBufferSource(){const s={st
 let clock=100;
 const sandbox={document,window:{addEventListener(){}},performance:{now:()=>clock},setInterval(){},setTimeout(){},clearTimeout(){},fakeAudio};
 vm.createContext(sandbox);
-const code=fs.readFileSync(path.join(__dirname,'../static/entry.js'),'utf8').replace(/\npoll\(\);\s*$/,'');
+const filename=process.argv[2]||'entry.js';
+const full=fs.readFileSync(path.join(__dirname,'../static',filename),'utf8');
+const code=filename==='browser-entry.js'?full.split('let stream=null,token=null')[0]:full.replace(/\npoll\(\);\s*$/,'');
 vm.runInContext(code,sandbox);
 const run=s=>vm.runInContext(s,sandbox);
 run('ctx=fakeAudio; buffers={allowed:{},denied:{}}; active=true; lastFresh=100; show("denied"); announce("denied")');
