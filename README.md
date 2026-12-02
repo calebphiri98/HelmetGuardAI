@@ -1,6 +1,16 @@
-# HelmetGuard AI — Entrance + Protected Management
+# HelmetGuard AI — Entrance + Protected Management + Neon PostgreSQL
 
 Local industrial helmet detection and incident-review web application. Built around your previously trained YOLOv8n model; no training or API keys needed.
+
+## Database setup (Neon or offline SQLite)
+
+To use Neon, copy `.env.example` to `.env`, open `.env` locally and paste your full connection URI after `DATABASE_URL=`. Use the connection string provided by Neon, including `sslmode=require` (or a stronger verifying TLS mode). Keep `HELMETGUARD_DB=postgres`. Never commit or share `.env`. The process environment takes precedence over `.env`.
+
+Run `start.cmd`. It installs missing web dependencies, checks the database, creates tables if absent and prompts for the first administrator if needed. The new Neon database starts empty; the previous SQLite administrator and incident history are NOT migrated. Create your own administrator in the terminal. PostgreSQL mode saves hashed administrator credentials, sessions, login limits, incident records, settings, and private JPEG evidence (longest side at most 1280 pixels) in Neon. Annotated downloads and temporary video files remain local. Use authorized footage only, and monitor your database storage usage. Existing local data is not overwritten.
+
+To use your previous offline records, stop the server, change `HELMETGUARD_DB=sqlite` in `.env`, and restart. The SQLite database, local JPEG evidence and settings JSON remain separate. There is no automatic sync or fallback; PostgreSQL errors fail rather than silently writing to SQLite. Neon mode requires a working internet connection; the inference itself still runs locally. `reset-admin.cmd` resets the administrator in the selected database. The `check_database.py` script creates missing tables and prints only table counts, never the connection URI. All automated application tests use temporary SQLite databases; the PostgreSQL SQL/adapter contract tests do not require your credentials. Live Neon verification requires your own database and is not covered by those tests.
+
+This upgrade changes storage, not hosting: the app still binds to localhost and uses the computer's webcam. Browser camera support, HTTPS, public-hosting configuration and security review are still needed before public deployment.
 
 ## Run on your Windows PC
 
@@ -18,7 +28,7 @@ Stop the old server (Ctrl+C), and back up its entire project folder, particularl
 
 - First launch: choose a username (3–32 letters, digits, underscores, hyphens or dots) and password (15–128 characters) in the terminal. Password entry is hidden. Confirm the password; no default credentials or public sign-up exist. The setup command is skipped on subsequent launches if the account exists.
 - Open `http://127.0.0.1:8765/admin` and sign in. Direct requests to management APIs, evidence, reports and settings are blocked unless authenticated. Access to the entrance camera operations and its live feed is deliberately public on loopback.
-- The existing `data/helmetguard.sqlite3` database gains `admin_users`, `admin_sessions` and `admin_login_limit` tables; existing incidents are retained. Passwords use salted PBKDF2-HMAC-SHA256 (600,000 rounds). Random session tokens are stored as SHA-256 hashes; browser cookies are HttpOnly and SameSite=Strict. Sessions expire after eight hours. Five unsuccessful attempts within a rolling five-minute window temporarily lock local sign-in for five minutes. No web password reset or cloud accounts are used.
+- In SQLite mode the existing `data/helmetguard.sqlite3` database gains `admin_users`, `admin_sessions` and `admin_login_limit` tables; existing incidents are retained. Passwords use salted PBKDF2-HMAC-SHA256 (600,000 rounds). Random session tokens are stored as SHA-256 hashes; browser cookies are HttpOnly and SameSite=Strict. Sessions expire after eight hours. Five unsuccessful attempts within a rolling five-minute window temporarily lock local sign-in for five minutes. No web password reset or public account registration is used. Neon mode stores the same hashes and sessions in PostgreSQL.
 - Use **Sign out** before giving workers access to the same browser. The dashboard link **Sign out & entrance** also ends the session. A worker using an already authenticated browser could access the dashboard until sign-out or expiry, so keep admin sessions private. For a shared kiosk, use separate Windows/browser profiles and restrict direct filesystem and terminal access. App authentication cannot protect files from someone who controls the Windows account or can edit the database.
 - To reset a forgotten password, stop the server and run `reset-admin.cmd` in the project folder from a trusted Windows account. Enter the existing username and a new private password twice. Existing sessions are revoked and the lockout is cleared. Then start the application normally. No data deletion is needed.
 - This version creates one local administrator; account provisioning and multiple administrator management are not implemented. Preserve `data/` and keep database backups private. The server stays at `127.0.0.1:8765`; secure cookies over HTTPS and further security review are required before remote deployment.
@@ -51,7 +61,7 @@ The supplied launcher is preferable. If the ZIP extraction location differs, adj
 - Live monitoring: annotated local camera feed, processing FPS and inference latency, head/helmet counts and potential violation notices. DirectShow is prioritized on Windows, as it fixed your camera issue. The launcher disables MSMF. Stop the prior OpenCV demo before starting this application.
 - Image analysis: local JPG/PNG/BMP/WebP, annotated result download, max 15 MiB and 24 megapixels.
 - Video analysis: upload up to 100 MiB, max 3000 source frames per job, optional frame sampling, progress, cancellation, annotated MP4 download (no audio). Some codecs require conversion to a supported format. Browser previews are still frames; output MP4 may need a local player.
-- Incident history: SQLite, local JPEG evidence, review pending/confirmed/dismissed, reviewer notes, deletion, CSV export.
+- Incident history: selected database, private JPEG evidence (local in SQLite mode, PostgreSQL in Neon mode), review pending/confirmed/dismissed, reviewer notes, deletion, CSV export.
 - Model performance: recorded validation/test metrics, model provenance and original settings.
 - Settings: threshold, image size, camera index, CPU threads, logging and cooldown. Defaults: 0.40 confidence, 0.45 NMS IoU, 640 pixels, 2 CPU threads.
 
@@ -63,7 +73,7 @@ The model detects two object classes (`head`, `helmet`). It does not track uniqu
 
 ## Storage and security
 
-Server is bound to loopback; no public hosting or LAN/mobile access is configured. The UI is responsive but phones cannot access your computer's localhost. Administrator login is required for all management APIs and the dashboard. The entrance remains public. Do not expose this HTTP loopback prototype to other devices without HTTPS, additional deployment hardening and privacy review. Use authorized footage only. Generated data is stored under `data/`: database, evidence, annotated outputs and configuration. Uploaded video originals are removed after processing. Incident deletion removes its evidence but not other annotated outputs. To remove all outputs, stop the server before deleting `data/outputs`. Back up the data directory with the server stopped if needed. Closing the browser does not stop camera processing; use Stop camera or stop the server. Only one inference task can run at once. No sample incident records are preloaded.
+Server is bound to loopback; no public hosting or LAN/mobile access is configured. The UI is responsive but phones cannot access your computer's localhost. Administrator login is required for all management APIs and the dashboard. The entrance remains public. Do not expose this HTTP loopback prototype to other devices without HTTPS, additional deployment hardening and privacy review. Use authorized footage only. In SQLite mode, data is stored under `data/`: database, evidence, annotated outputs and configuration. In Neon mode, records and incident evidence are in PostgreSQL; annotated outputs and uploads remain under `data/`. Uploaded video originals are removed after processing. Incident deletion removes its evidence but not other annotated outputs. To remove all outputs, stop the server before deleting `data/outputs`. Back up the data directory with the server stopped if needed. Closing the browser does not stop camera processing; use Stop camera or stop the server. Only one inference task can run at once. No sample incident records are preloaded.
 
 ## Troubleshooting
 
@@ -75,20 +85,6 @@ Server is bound to loopback; no public hosting or LAN/mobile access is configure
 
 ## Source structure
 
-`app.py` FastAPI backend and detector; `admin_auth.py` administrator credentials and sessions; `reset-admin.cmd` local password reset; `entry_check.py` entrance confirmation logic; `static/` browser UI (HTML/CSS/JS); `models/` frozen model and metrics; `tests/` local API smoke tests using a mock detector; `start.cmd` and `start.ps1` Windows launchers. Tests can run with `python -m pip install httpx` then `python -m unittest discover -s tests` (development only). Actual camera/CPU inference needs to be tested on your PC.
+`app.py` FastAPI backend and detector; `database.py` database selection and connections; `check_database.py` connection and schema check; `admin_auth.py` administrator credentials and sessions; `reset-admin.cmd` local password reset; `entry_check.py` entrance confirmation logic; `static/` browser UI (HTML/CSS/JS); `models/` frozen model and metrics (weights are excluded from Git; supply the verified deployment weights separately); `tests/` local API smoke tests using a mock detector; `start.cmd` and `start.ps1` Windows launchers. Tests can run with `python -m pip install httpx` then `python -m unittest discover -s tests` (development only). Actual camera/CPU inference needs to be tested on your PC.
 
 Before publishing the trained weights or software publicly, check the dataset and Ultralytics license obligations. The supplied package is for your local project development.
-#   H e l m e t G u a r d A I  
- 
-## Model availability
-
-The trained PyTorch and ONNX model weights are not currently distributed through this repository.
-
-To enable AI detection, place the original trained model in:
-
-- models/helmet_detector.pt
-- models/helmet_detector.onnx (optional)
-
-The application verifies the original PyTorch model fingerprint before inference.
-
-Administrator accounts are created locally during initial startup. Private databases, passwords, sessions and incident evidence are not included in this repository.
