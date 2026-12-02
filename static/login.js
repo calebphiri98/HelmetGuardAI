@@ -1,0 +1,4 @@
+'use strict';
+const form=document.getElementById('login-form'), password=document.getElementById('password'), error=document.getElementById('error'), submit=document.getElementById('submit');
+document.getElementById('show-password').onchange=e=>{password.type=e.target.checked?'text':'password'};
+form.addEventListener('submit',async e=>{e.preventDefault();submit.disabled=true;error.hidden=true;try{const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('username').value.trim(),password:password.value}),cache:'no-store'});if(!r.ok){const d=await r.json();throw Error(typeof d.detail==='string'?d.detail:'Check your credentials.')}location.replace('/admin')}catch(e){error.textContent=e.message;error.hidden=false;password.value='';password.focus()}finally{submit.disabled=false}});
