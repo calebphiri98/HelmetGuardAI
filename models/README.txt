@@ -1,0 +1,1 @@
+Both original model formats and evaluation metadata are included from the supplied deployment ZIP. The app uses helmet_detector.pt and verifies the original SHA256 before inference. ONNX is included for optional future benchmarking. No retraining is performed.

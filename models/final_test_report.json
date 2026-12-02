@@ -1,0 +1,81 @@
+{
+  "selection": {
+    "model": "YOLOv8n",
+    "sha256": "eb0bafac892bbe26385e57e8e006a82d95be7cb138b32230a6621863f3f73033",
+    "confidence": 0.4,
+    "nms_iou": 0.45,
+    "image_size": 640,
+    "validation_targets_met": true,
+    "reason": "Use recovered lightweight baseline; YOLOv8s artifacts not recovered, no architecture comparison performed.",
+    "policy": {
+      "min_head_recall": 0.93,
+      "min_helmet_recall": 0.9
+    }
+  },
+  "test_images": 706,
+  "standard": {
+    "precision": 0.9444441876028011,
+    "recall": 0.9480752217163325,
+    "map50": 0.9684598246518008,
+    "map75": 0.784231931890449,
+    "map50_95": 0.6567726925785957,
+    "classes": [
+      {
+        "class": "head",
+        "precision": 0.9393437708891595,
+        "recall": 0.9462809917355371,
+        "ap50": 0.9583328687856071,
+        "ap50_95": 0.6592438673770695
+      },
+      {
+        "class": "helmet",
+        "precision": 0.9495446043164428,
+        "recall": 0.9498694516971279,
+        "ap50": 0.9785867805179944,
+        "ap50_95": 0.654301517780122
+      }
+    ],
+    "speed_ms_per_image_batched": {
+      "preprocess": 0.8707965736544682,
+      "inference": 4.3142832762041925,
+      "loss": 0.000844898016786053,
+      "postprocess": 0.8574593583573389
+    },
+    "split": "test",
+    "confidence": 0.001,
+    "nms_iou": 0.7,
+    "sha256": "eb0bafac892bbe26385e57e8e006a82d95be7cb138b32230a6621863f3f73033",
+    "model_mib": 6.207559585571289
+  },
+  "operational": {
+    "confidence": 0.4,
+    "head_precision": 0.9337837837837838,
+    "head_recall": 0.9517906336088154,
+    "helmet_precision": 0.9441571871768356,
+    "helmet_recall": 0.9535248041775457,
+    "macro_f1": 0.9457595513017503,
+    "head_fp": 49,
+    "head_fn": 35,
+    "total_fp": 157,
+    "total_fn": 124,
+    "matrix": [
+      [
+        691,
+        3,
+        46
+      ],
+      [
+        15,
+        1826,
+        93
+      ],
+      [
+        20,
+        86,
+        0
+      ]
+    ]
+  },
+  "targets_met": true,
+  "limitations": "Historical test split exposure; external field evaluation required. No safety certification."
+}

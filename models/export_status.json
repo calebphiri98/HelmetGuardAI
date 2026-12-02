@@ -1,0 +1,4 @@
+{
+  "pytorch": "verified copy",
+  "onnx": "exported and inference smoke test passed"
+}

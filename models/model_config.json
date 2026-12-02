@@ -1,0 +1,13 @@
+{
+  "model": "YOLOv8n",
+  "sha256": "eb0bafac892bbe26385e57e8e006a82d95be7cb138b32230a6621863f3f73033",
+  "confidence": 0.4,
+  "nms_iou": 0.45,
+  "image_size": 640,
+  "validation_targets_met": true,
+  "reason": "Use recovered lightweight baseline; YOLOv8s artifacts not recovered, no architecture comparison performed.",
+  "policy": {
+    "min_head_recall": 0.93,
+    "min_helmet_recall": 0.9
+  }
+}
