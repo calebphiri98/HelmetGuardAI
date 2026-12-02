@@ -80,3 +80,15 @@ Server is bound to loopback; no public hosting or LAN/mobile access is configure
 Before publishing the trained weights or software publicly, check the dataset and Ultralytics license obligations. The supplied package is for your local project development.
 #   H e l m e t G u a r d A I  
  
+## Model availability
+
+The trained PyTorch and ONNX model weights are not currently distributed through this repository.
+
+To enable AI detection, place the original trained model in:
+
+- models/helmet_detector.pt
+- models/helmet_detector.onnx (optional)
+
+The application verifies the original PyTorch model fingerprint before inference.
+
+Administrator accounts are created locally during initial startup. Private databases, passwords, sessions and incident evidence are not included in this repository.
