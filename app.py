@@ -3,10 +3,10 @@ import os
 os.environ.setdefault('OPENCV_VIDEOIO_PRIORITY_MSMF','0' if os.name=='nt' else '1000')
 os.environ.setdefault('YOLO_OFFLINE','true')
 os.environ.setdefault('YOLO_AUTOINSTALL','false')
-import csv, hashlib, io, json, logging, math, sqlite3, threading, time, uuid
-from datetime import datetime, timezone
+import csv, hashlib, io, json, logging, math, threading, time, uuid
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager
 import cv2
 import numpy as np
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
@@ -17,6 +17,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from entry_check import EntryCheck
 from starlette.concurrency import run_in_threadpool
 import admin_auth as auth
+import database as storage
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.getenv('HELMETGUARD_DATA',str(ROOT/'data'))).resolve()
@@ -28,20 +29,22 @@ log = logging.getLogger('helmetguard')
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def uid(): return uuid.uuid4().hex
 
-@contextmanager
 def db():
-    c=sqlite3.connect(DATA/'helmetguard.sqlite3',timeout=15)
-    c.row_factory=sqlite3.Row
-    try:
-        with c: yield c
-    finally: c.close()
+    return storage.connect(DATA)
 
 def init_db():
     for p in ('evidence','uploads','outputs'): (DATA/p).mkdir(parents=True,exist_ok=True)
     with db() as c:
-        c.execute('PRAGMA journal_mode=WAL')
-        c.execute('''CREATE TABLE IF NOT EXISTS incidents(id TEXT PRIMARY KEY,created TEXT NOT NULL,source TEXT NOT NULL,heads INTEGER NOT NULL,helmets INTEGER NOT NULL,confidence REAL NOT NULL,image TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',note TEXT NOT NULL DEFAULT '')''')
+        c.lock_schema()
+        if not c.postgres: c.execute('PRAGMA journal_mode=WAL')
+        c.execute("""CREATE TABLE IF NOT EXISTS incidents(id TEXT PRIMARY KEY,created TEXT NOT NULL,source TEXT NOT NULL,heads INTEGER NOT NULL,helmets INTEGER NOT NULL,confidence DOUBLE PRECISION NOT NULL,image TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',note TEXT NOT NULL DEFAULT '')""")
         c.execute('CREATE INDEX IF NOT EXISTS incidents_created ON incidents(created)')
+        if c.postgres:
+            c.execute("""CREATE TABLE IF NOT EXISTS incident_evidence (
+              incident_id TEXT PRIMARY KEY REFERENCES incidents(id) ON DELETE CASCADE,
+              image_name TEXT NOT NULL UNIQUE, jpeg BYTEA NOT NULL)""")
+            c.execute("""CREATE TABLE IF NOT EXISTS system_settings (
+              id INTEGER PRIMARY KEY CHECK(id=1), config_json TEXT NOT NULL)""")
         auth.init(c)
 
 def sha(path):
@@ -66,12 +69,28 @@ settings_lock=threading.RLock()
 
 def load_settings():
     global settings
-    p=DATA/'settings.json'
-    if p.exists():
+    settings=Settings()
+    if storage.database_mode()=='postgres':
+        with db() as c:
+            row=c.execute('SELECT config_json FROM system_settings WHERE id=1').fetchone()
+        raw=row['config_json'] if row else None
+    else:
+        p=DATA/'settings.json'
+        try: raw=p.read_text(encoding='utf-8') if p.exists() else None
+        except OSError:
+            log.warning('Could not read saved settings; defaults loaded'); raw=None
+    if raw is not None:
         try:
-            x=Settings(**json.loads(p.read_text(encoding='utf-8')))
+            x=Settings(**json.loads(raw))
             if x.image_size in (320,416,640): settings=x
         except Exception: log.warning('Invalid saved settings; defaults loaded')
+
+def persist_settings(value):
+    if storage.database_mode()=='postgres':
+        with db() as c:
+            c.execute('INSERT INTO system_settings(id,config_json) VALUES(1,?) ON CONFLICT (id) DO UPDATE SET config_json=EXCLUDED.config_json',(value.model_dump_json(),))
+    else:
+        tmp=DATA/'settings.tmp'; tmp.write_text(value.model_dump_json(indent=2),encoding='utf-8'); tmp.replace(DATA/'settings.json')
 
 def config():
     with settings_lock: return settings.model_dump()
@@ -137,10 +156,22 @@ def jpg(frame):
 def save_incident(source,result,frame,cfg):
     if not cfg['incident_logging'] or not result['heads']: return None
     ident=uid(); name=ident+'.jpg'; p=DATA/'evidence'/name
-    p.write_bytes(jpg(frame))
-    try:
-        with db() as c: c.execute('INSERT INTO incidents(id,created,source,heads,helmets,confidence,image) VALUES(?,?,?,?,?,?,?)',(ident,now(),source,result['heads'],result['helmets'],cfg['confidence'],name))
-    except Exception: p.unlink(missing_ok=True); raise
+    params=(ident,now(),source,result['heads'],result['helmets'],cfg['confidence'],name)
+    query='INSERT INTO incidents(id,created,source,heads,helmets,confidence,image) VALUES(?,?,?,?,?,?,?)'
+    if storage.database_mode()=='postgres':
+        # Keep private evidence small; originals and annotated videos are not uploaded.
+        h,w=frame.shape[:2]
+        if max(h,w)>1280:
+            scale=1280/max(h,w); frame=cv2.resize(frame,(max(1,int(w*scale)),max(1,int(h*scale))),interpolation=cv2.INTER_AREA)
+        encoded=jpg(frame)
+        with db() as c:
+            c.execute(query,params)
+            c.execute('INSERT INTO incident_evidence(incident_id,image_name,jpeg) VALUES(?,?,?)',(ident,name,encoded))
+    else:
+        p.write_bytes(jpg(frame))
+        try:
+            with db() as c: c.execute(query,params)
+        except Exception: p.unlink(missing_ok=True); raise
     return ident
 
 def camera_worker(cfg,mode="camera"):
@@ -201,11 +232,18 @@ def camera_worker(cfg,mode="camera"):
 
 @asynccontextmanager
 async def lifespan(app):
-    init_db(); load_settings()
-    yield
-    stop_camera.set(); stop_video.set()
+    try:
+        init_db(); load_settings()
+        log.info('Database mode: %s', storage.database_mode())
+        yield
+    finally:
+        stop_camera.set(); stop_video.set(); storage.close_pool()
 
 app=FastAPI(title='HelmetGuard AI',lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+@app.exception_handler(storage.DatabaseError)
+async def database_unavailable(request, exc):
+    return JSONResponse({'detail':'Database unavailable. Check the configured database connection.'},status_code=503)
+
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1','[::1]','testserver'])
 
 # Deny by default: only the worker interface and its specific API operations are public.
@@ -230,7 +268,10 @@ async def local_guard(request,call_next):
     else:
         user=None
         if key not in PUBLIC:
-            user=await run_in_threadpool(auth.current_user,DATA,request.cookies.get(auth.COOKIE))
+            try:
+                user=await run_in_threadpool(auth.current_user,DATA,request.cookies.get(auth.COOKIE))
+            except storage.DatabaseError:
+                return JSONResponse({'detail':'Database unavailable. Administrator access blocked.'},status_code=503,headers={'Cache-Control':'no-store'})
         request.state.admin=user
         if key not in PUBLIC and user is None:
             response=(RedirectResponse('/login',status_code=303) if path in ('/admin','/admin/','/index.html') else JSONResponse({'detail':'Administrator sign-in required.'},401))
@@ -271,7 +312,7 @@ def logout(request:Request):
 def status():
     p=locate_model()
     with state_lock: active=work.copy()
-    return {'model_present':p is not None,'model_verified':detector.verified,'model_path':str(p) if p else None,'active':active,'device':'CPU','settings':config()}
+    return {'model_present':p is not None,'model_verified':detector.verified,'model_path':str(p) if p else None,'active':active,'device':'CPU','database':storage.database_mode(),'settings':config()}
 
 @app.get('/api/settings')
 def get_settings(): return config()
@@ -283,7 +324,7 @@ def set_settings(value:Settings):
     with state_lock:
         if work['kind']: raise HTTPException(409,'Stop active detection before changing settings.')
         with settings_lock:
-            tmp=DATA/'settings.tmp'; tmp.write_text(value.model_dump_json(indent=2),encoding='utf-8'); tmp.replace(DATA/'settings.json'); settings=value
+            persist_settings(value); settings=value
     return config()
 
 def begin_camera(mode):
@@ -457,7 +498,13 @@ def output(name:str,download:bool=False):
     return FileResponse(p,filename=p.name if download else None,media_type='image/jpeg' if p.suffix=='.jpg' else 'video/mp4')
 
 @app.get('/api/evidence/{name}')
-def evidence(name:str): return FileResponse(safe_file(DATA/'evidence',name,{'.jpg'}),media_type='image/jpeg')
+def evidence(name:str):
+    if storage.database_mode()=='postgres':
+        with db() as c:
+            row=c.execute('SELECT jpeg FROM incident_evidence WHERE image_name=?',(name,)).fetchone()
+        if row is None: raise HTTPException(404,'File not found.')
+        return Response(bytes(row['jpeg']),media_type='image/jpeg')
+    return FileResponse(safe_file(DATA/'evidence',name,{'.jpg'}),media_type='image/jpeg')
 
 @app.get('/api/incidents')
 def incidents(status:str='all',limit:int=200):
@@ -485,14 +532,14 @@ def delete_incident(ident:str):
         r=c.execute('SELECT image FROM incidents WHERE id=?',(ident,)).fetchone()
         if not r: raise HTTPException(404,'Incident not found.')
         c.execute('DELETE FROM incidents WHERE id=?',(ident,))
-    (DATA/'evidence'/r['image']).unlink(missing_ok=True)
+    if storage.database_mode()=='sqlite': (DATA/'evidence'/r['image']).unlink(missing_ok=True)
     return {'ok':True}
 
 @app.get('/api/summary')
 def summary():
     with db() as c:
         counts={r['status']:r['n'] for r in c.execute('SELECT status,COUNT(*) n FROM incidents GROUP BY status')}
-        days=[dict(r) for r in c.execute("SELECT substr(created,1,10) day, COUNT(*) count FROM incidents WHERE substr(created,1,10)>=date('now','-6 days') GROUP BY day ORDER BY day")]
+        days=[dict(r) for r in c.execute("SELECT substr(created,1,10) day, COUNT(*) count FROM incidents WHERE substr(created,1,10)>=? GROUP BY day ORDER BY day",((datetime.now(timezone.utc).date()-timedelta(days=6)).isoformat(),))]
         sources=[dict(r) for r in c.execute('SELECT source,COUNT(*) count FROM incidents GROUP BY source')]
     return {'total':sum(counts.values()),'pending':counts.get('pending',0),'confirmed':counts.get('confirmed',0),'dismissed':counts.get('dismissed',0),'days':days,'sources':sources}
 
@@ -501,7 +548,7 @@ def report():
     with db() as c: rows=c.execute('SELECT id,created,source,heads,helmets,confidence,status,note FROM incidents ORDER BY created DESC').fetchall()
     s=io.StringIO(); w=csv.writer(s); w.writerow(['event_id','timestamp_utc','source','head_detections','helmet_detections','confidence_threshold','review_status','note'])
     for r in rows:
-        values=list(r); values[-1]="'"+values[-1] if values[-1].lstrip().startswith(('=','+','-','@','\t','\r')) else values[-1]; w.writerow(values)
+        values=[r[k] for k in ('id','created','source','heads','helmets','confidence','status','note')]; values[-1]="'"+values[-1] if values[-1].lstrip().startswith(('=','+','-','@','\t','\r')) else values[-1]; w.writerow(values)
     return Response('\ufeff'+s.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename="helmetguard-incidents.csv"'})
 
 @app.get('/api/model')
