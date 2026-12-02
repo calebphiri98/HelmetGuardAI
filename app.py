@@ -1,9 +1,10 @@
-"""HelmetGuard local-only monitoring prototype. No training or network inference."""
+"""HelmetGuard local and browser-camera monitoring prototype. No training."""
 import os
 os.environ.setdefault('OPENCV_VIDEOIO_PRIORITY_MSMF','0' if os.name=='nt' else '1000')
 os.environ.setdefault('YOLO_OFFLINE','true')
 os.environ.setdefault('YOLO_AUTOINSTALL','false')
-import csv, hashlib, io, json, logging, math, threading, time, uuid
+import base64, csv, hashlib, hmac, io, json, logging, math, threading, time, uuid
+from urllib.parse import urlsplit
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -18,6 +19,7 @@ from entry_check import EntryCheck
 from starlette.concurrency import run_in_threadpool
 import admin_auth as auth
 import database as storage
+from browser_sessions import BrowserSessions
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.getenv('HELMETGUARD_DATA',str(ROOT/'data'))).resolve()
@@ -25,6 +27,19 @@ MODELS = ROOT/'models'
 EXPECTED_HASH = 'eb0bafac892bbe26385e57e8e006a82d95be7cb138b32230a6621863f3f73033'
 MAX_UPLOAD = 100*1024*1024
 log = logging.getLogger('helmetguard')
+PRODUCTION = os.getenv('APP_ENV','local').lower() == 'production'
+ORIGIN = os.getenv('APP_ORIGIN','').rstrip('/')
+HOST = urlsplit(ORIGIN).netloc if ORIGIN else ''
+ACCESS_CODE = os.getenv('HELMETGUARD_CHECKPOINT_CODE','')
+if PRODUCTION:
+    parsed = urlsplit(ORIGIN)
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment or parsed.port:
+        raise RuntimeError('Set APP_ORIGIN to the exact public HTTPS origin (no path or port).')
+    if len(ACCESS_CODE) < 16:
+        raise RuntimeError('Set HELMETGUARD_CHECKPOINT_CODE to a private random value of at least 16 characters.')
+ALLOWED_ORIGINS = {ORIGIN} if PRODUCTION else {'http://127.0.0.1:8765','http://localhost:8765'}
+BROWSER_MAX_BYTES = 512*1024
+browser_sessions = BrowserSessions()
 
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def uid(): return uuid.uuid4().hex
@@ -233,18 +248,23 @@ def camera_worker(cfg,mode="camera"):
 @asynccontextmanager
 async def lifespan(app):
     try:
+        if PRODUCTION and storage.database_mode()!='postgres': raise RuntimeError('Production requires PostgreSQL.')
         init_db(); load_settings()
+        if PRODUCTION:
+            with db() as c:
+                if not c.execute('SELECT 1 FROM admin_users LIMIT 1').fetchone(): raise RuntimeError('Create the administrator in Neon before hosting.')
+            detector.load()
         log.info('Database mode: %s', storage.database_mode())
         yield
     finally:
-        stop_camera.set(); stop_video.set(); storage.close_pool()
+        stop_camera.set(); stop_video.set(); browser_sessions.clear(); storage.close_pool()
 
 app=FastAPI(title='HelmetGuard AI',lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 @app.exception_handler(storage.DatabaseError)
 async def database_unavailable(request, exc):
     return JSONResponse({'detail':'Database unavailable. Check the configured database connection.'},status_code=503)
 
-app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1','[::1]','testserver'])
+app.add_middleware(TrustedHostMiddleware,allowed_hosts=[HOST] if PRODUCTION else ['localhost','127.0.0.1','[::1]','testserver'])
 
 # Deny by default: only the worker interface and its specific API operations are public.
 PUBLIC = {
@@ -252,6 +272,8 @@ PUBLIC = {
     ('GET','/entry.css'), ('GET','/entry.js'),
     ('GET','/audio/allowed.wav'), ('GET','/audio/denied.wav'),
     ('GET','/login'), ('GET','/login.css'), ('GET','/login.js'),
+    ('GET','/browser'), ('GET','/browser-entry.js'), ('GET','/api/browser/config'), ('GET','/health'),
+    ('POST','/api/browser/start'), ('POST','/api/browser/frame'), ('POST','/api/browser/stop'),
     ('POST','/api/auth/login'), ('GET','/api/entry/status'),
     ('GET','/api/entry/frame'), ('POST','/api/entry/start'), ('POST','/api/entry/stop')
 }
@@ -262,9 +284,12 @@ async def local_guard(request,call_next):
     method=request.method
     key=('GET' if method=='HEAD' else method,path)
     if method not in ('GET','HEAD','OPTIONS') and (
-        (request.headers.get('origin') and request.headers['origin'] not in ('http://127.0.0.1:8765','http://localhost:8765')) or
+        (request.headers.get('origin') and request.headers['origin'] not in ALLOWED_ORIGINS) or
+        (PRODUCTION and request.headers.get('origin') not in ALLOWED_ORIGINS) or
         request.headers.get('sec-fetch-site')=='cross-site'):
         response=JSONResponse({'detail':'Cross-origin requests are disabled.'},403)
+    elif PRODUCTION and (path.startswith('/api/entry/') or path.startswith('/api/camera/')):
+        response=JSONResponse({'detail':'Use the browser camera in hosted mode.'},403)
     else:
         user=None
         if key not in PUBLIC:
@@ -280,6 +305,8 @@ async def local_guard(request,call_next):
     response.headers['Referrer-Policy']='no-referrer'
     response.headers['Cache-Control']='no-store'
     response.headers['X-Frame-Options']='DENY'
+    response.headers['Permissions-Policy']='camera=(self), microphone=(), geolocation=()'
+    if PRODUCTION: response.headers['Strict-Transport-Security']='max-age=31536000'
     return response
 
 class Login(BaseModel):
@@ -297,7 +324,7 @@ def login(value:Login,request:Request):
     auth.revoke(DATA,request.cookies.get(auth.COOKIE))
     response=JSONResponse({'ok':True})
     # HTTP loopback only; production HTTPS must use Secure cookies.
-    response.set_cookie(auth.COOKIE,token,max_age=auth.SESSION_SECONDS,httponly=True,samesite='strict',secure=request.url.scheme=='https',path='/')
+    response.set_cookie(auth.COOKIE,token,max_age=auth.SESSION_SECONDS,httponly=True,samesite='strict',secure=PRODUCTION or request.url.scheme=='https',path='/')
     return response
 
 @app.get('/api/auth/me')
@@ -306,13 +333,13 @@ def me(request:Request): return request.state.admin
 @app.post('/api/auth/logout')
 def logout(request:Request):
     auth.revoke(DATA,request.cookies.get(auth.COOKIE))
-    response=JSONResponse({'ok':True}); response.delete_cookie(auth.COOKIE,path='/',httponly=True,samesite='strict'); return response
+    response=JSONResponse({'ok':True}); response.delete_cookie(auth.COOKIE,path='/',httponly=True,samesite='strict',secure=PRODUCTION or request.url.scheme=='https'); return response
 
 @app.get('/api/status')
 def status():
     p=locate_model()
     with state_lock: active=work.copy()
-    return {'model_present':p is not None,'model_verified':detector.verified,'model_path':str(p) if p else None,'active':active,'device':'CPU','database':storage.database_mode(),'settings':config()}
+    return {'model_present':p is not None,'model_verified':detector.verified,'model_path':p.name if p else None,'production':PRODUCTION,'active':active,'device':'CPU','database':storage.database_mode(),'settings':config()}
 
 @app.get('/api/settings')
 def get_settings(): return config()
@@ -328,6 +355,7 @@ def set_settings(value:Settings):
     return config()
 
 def begin_camera(mode):
+    if PRODUCTION: raise HTTPException(403,'Use browser camera mode.')
     global latest,entry_session
     with state_lock:
         claim('camera'); stop_camera.clear(); latest=None
@@ -555,9 +583,86 @@ def report():
 def model_metrics():
     return {'architecture':'YOLOv8n','epochs':47,'test_images':706,'validation':{'precision':94.61,'recall':93.06,'map50':96.39,'map75':77.09,'map50_95':65.07},'test':{'precision':94.44,'recall':94.81,'map50':96.85,'map75':78.42,'map50_95':65.68},'operational':{'head_precision':93.38,'head_recall':95.18,'helmet_precision':94.42,'helmet_recall':95.35,'fp':157,'fn':124},'confidence':.40,'iou':.45,'image_size':640,'gpu_median_ms':11.41,'sha256':EXPECTED_HASH}
 
+@app.get('/health')
+def health():
+    return {'ok':True}
+
+@app.get('/api/browser/config')
+def browser_config():
+    return {'production':PRODUCTION,'code_required':bool(ACCESS_CODE)}
+
+class BrowserStart(BaseModel):
+    code:str=Field(default='',max_length=256)
+    consent:bool=False
+
+@app.post('/api/browser/start')
+def browser_start(value:BrowserStart):
+    if not value.consent: raise HTTPException(400,'Consent to camera processing is required.')
+    if ACCESS_CODE and not hmac.compare_digest(value.code.encode(),ACCESS_CODE.encode()):
+        raise HTTPException(403,'Incorrect checkpoint access code.')
+    token=browser_sessions.create()
+    if token is None: raise HTTPException(429,'Checkpoint capacity reached. Stop unused sessions and try again shortly.')
+    return {'session':token,'expires_in':browser_sessions.TTL}
+
+def browser_token(request):
+    token=request.headers.get('X-Checkpoint-Session','')
+    if not auth.valid_token(token): raise HTTPException(401,'Start a new camera check.')
+    return token
+
+@app.post('/api/browser/stop')
+def browser_stop(request:Request):
+    browser_sessions.stop(browser_token(request))
+    return {'ok':True}
+
+def process_browser_frame(token, raw):
+    s, status=browser_sessions.acquire(token)
+    if s is None: raise HTTPException(status,'Camera session expired.' if status==401 else 'Please slow down and retry.')
+    claimed=False
+    try:
+        from PIL import Image
+        try:
+            with Image.open(io.BytesIO(raw)) as im:
+                if im.format!='JPEG' or im.width<64 or im.height<64 or max(im.size)>1280 or im.width*im.height>1_228_800:
+                    raise ValueError('Invalid frame')
+        except Exception: raise HTTPException(400,'Send a valid JPEG frame no larger than 1280 pixels.') from None
+        frame=cv2.imdecode(np.frombuffer(raw,np.uint8),cv2.IMREAD_COLOR)
+        if frame is None: raise HTTPException(400,'Invalid JPEG frame.')
+        claim('browser'); claimed=True
+        cfg=config(); cfg.update(confidence=.40,image_size=640)
+        canvas,result=detector.predict(frame,cfg)
+        t=time.monotonic()
+        changed=s.check.update(result,frame.shape,t)
+        if changed and s.check.state=='denied' and t-s.last_incident>=cfg['incident_interval']:
+            if save_incident('entry',result,canvas,cfg): s.last_incident=t
+        s.seq+=1
+        return {**s.check.snapshot(time.monotonic()),**result,'seq':s.seq,'jpeg':base64.b64encode(jpg(canvas)).decode('ascii')}
+    except HTTPException: raise
+    except storage.DatabaseError: raise
+    except Exception:
+        log.exception('Browser frame processing failed')
+        raise HTTPException(503,'Detection unavailable. Retry or contact the administrator.') from None
+    finally:
+        if claimed: release()
+        browser_sessions.finish(s)
+
+@app.post('/api/browser/frame')
+async def browser_frame(request:Request):
+    token=browser_token(request)
+    if request.headers.get('content-type','').split(';')[0]!='image/jpeg': raise HTTPException(415,'JPEG frames only.')
+    raw=bytearray()
+    async for chunk in request.stream():
+        if len(raw)+len(chunk)>BROWSER_MAX_BYTES: raise HTTPException(413,'Camera frame exceeds 512 KiB.')
+        raw.extend(chunk)
+    if not raw: raise HTTPException(400,'Empty camera frame.')
+    return await run_in_threadpool(process_browser_frame,token,bytes(raw))
+
+@app.get('/browser')
+def browser_page(): return FileResponse(ROOT/'static'/'browser-entry.html')
+
 @app.get('/')
 @app.get('/entry')
-def entry_page(): return FileResponse(ROOT/'static'/'entry.html')
+@app.get('/entry.html')
+def entry_page(): return FileResponse(ROOT/'static'/('browser-entry.html' if PRODUCTION else 'entry.html'))
 
 @app.get('/admin')
 def admin_page(): return FileResponse(ROOT/'static'/'index.html')
