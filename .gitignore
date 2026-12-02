@@ -1,0 +1,39 @@
+# Python environments
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.pyo
+
+# Private application data
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Credentials
+.env
+.env.*
+!.env.example
+secrets/
+credentials.json
+*.pem
+*.key
+
+# Trained model weights
+*.pt
+*.onnx
+
+# Backups and generated files
+*.zip
+*.bak
+*.log
+runs/
+outputs/
+
+# Operating system files
+.DS_Store
+Thumbs.db
