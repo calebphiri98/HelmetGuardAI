@@ -613,7 +613,7 @@ def browser_stop(request:Request):
     browser_sessions.stop(browser_token(request))
     return {'ok':True}
 
-def process_browser_frame(token, raw):
+def process_browser_frame(token, raw, round_id=None):
     s, status=browser_sessions.acquire(token)
     if s is None: raise HTTPException(status,'Camera session expired.' if status==401 else 'Please slow down and retry.')
     claimed=False
@@ -627,6 +627,12 @@ def process_browser_frame(token, raw):
         frame=cv2.imdecode(np.frombuffer(raw,np.uint8),cv2.IMREAD_COLOR)
         if frame is None: raise HTTPException(400,'Invalid JPEG frame.')
         claim('browser'); claimed=True
+        if round_id is not None:
+            if round_id < s.round or round_id > s.round + 1:
+                raise HTTPException(409,'Invalid check sequence. Restart the camera.')
+            if round_id > s.round:
+                s.check.reset()
+                s.round = round_id
         cfg=config(); cfg.update(confidence=.40,image_size=640)
         canvas,result=detector.predict(frame,cfg)
         t=time.monotonic()
@@ -635,7 +641,7 @@ def process_browser_frame(token, raw):
             if save_incident('entry',result,canvas,cfg): s.last_incident=t
         s.seq+=1
         return {**s.check.snapshot(time.monotonic()),**result,'seq':s.seq,
-                'width':int(frame.shape[1]),'height':int(frame.shape[0])}
+                'width':int(frame.shape[1]),'height':int(frame.shape[0]),'round':s.round}
     except HTTPException: raise
     except storage.DatabaseError: raise
     except Exception:
@@ -654,7 +660,10 @@ async def browser_frame(request:Request):
         if len(raw)+len(chunk)>BROWSER_MAX_BYTES: raise HTTPException(413,'Camera frame exceeds 512 KiB.')
         raw.extend(chunk)
     if not raw: raise HTTPException(400,'Empty camera frame.')
-    return await run_in_threadpool(process_browser_frame,token,bytes(raw))
+    round_value=request.headers.get('X-Checkpoint-Round')
+    if round_value is not None and (not round_value.isascii() or not round_value.isdecimal() or len(round_value)>9):
+        raise HTTPException(400,'Invalid check sequence.')
+    return await run_in_threadpool(process_browser_frame,token,bytes(raw),None if round_value is None else int(round_value))
 
 @app.get('/browser')
 def browser_page(): return FileResponse(ROOT/'static'/'browser-entry.html')

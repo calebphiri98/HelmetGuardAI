@@ -27,6 +27,7 @@ class CameraSession:
     last_frame: float = -1e10
     last_incident: float = -1e10
     seq: int = 0
+    round: int = 0
 
 
 class BrowserSessions:
