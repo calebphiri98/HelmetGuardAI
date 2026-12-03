@@ -11,6 +11,7 @@ let clock=100;
 const sandbox={document,window:{addEventListener(){}},performance:{now:()=>clock},setInterval(){},setTimeout(){},clearTimeout(){},fakeAudio};
 vm.createContext(sandbox);
 const filename=process.argv[2]||'entry.js';
+if(filename==='browser-entry.js'){require('./test_browser_preview.cjs');return;}
 const full=fs.readFileSync(path.join(__dirname,'../static',filename),'utf8');
 const code=filename==='browser-entry.js'?full.split('let stream=null,token=null')[0]:full.replace(/\npoll\(\);\s*$/,'');
 vm.runInContext(code,sandbox);

@@ -29,6 +29,8 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(c.get('/browser-entry.js').status_code,200)
             self.assertFalse(c.get('/api/browser/config').json()['code_required'])
             self.assertNotIn('Checkpoint access code',c.get('/browser').text)
+            self.assertNotIn('type="checkbox"',c.get('/browser').text)
+            self.assertIn('Start Camera',c.get('/browser').text)
             self.assertEqual(c.post('/api/browser/start',json={'consent':False}).status_code,400)
             def start():
                 r=c.post('/api/browser/start',json={'consent':True}); self.assertEqual(r.status_code,200,r.text);return r.json()['session']
@@ -47,6 +49,16 @@ class BrowserTests(unittest.TestCase):
             with patch.object(hg.detector,'predict',side_effect=fake):
                 r=c.post('/api/browser/frame',content=raw,headers=headers(a));self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['decision'],'denied');self.assertEqual(r.json()['event'],1)
                 r=c.post('/api/browser/frame',content=raw,headers=headers(b));self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['decision'],'checking');self.assertEqual(r.json()['event'],0)
+            # A new round uses the same token but no previous confirmation evidence.
+            with patch.object(hg.detector,'predict',side_effect=fake):
+                h={**headers(a),'X-Checkpoint-Round':'1'}
+                r=c.post('/api/browser/frame',content=raw,headers=h);self.assertEqual(r.status_code,200,r.text)
+                self.assertEqual(r.json()['round'],1);self.assertEqual(r.json()['decision'],'checking');self.assertEqual(r.json()['event'],0)
+                self.assertEqual(c.post('/api/browser/frame',content=raw,headers={**h,'X-Checkpoint-Round':'0'}).status_code,409)
+                self.assertEqual(c.post('/api/browser/frame',content=raw,headers={**h,'X-Checkpoint-Round':'3'}).status_code,409)
+                self.assertEqual(c.post('/api/browser/frame',content=raw,headers={**h,'X-Checkpoint-Round':'oops'}).status_code,400)
+                time.sleep(.30)
+                r=c.post('/api/browser/frame',content=raw,headers=h);self.assertEqual(r.json()['decision'],'denied');self.assertEqual(r.json()['event'],1)
             with hg.db() as db:self.assertEqual(db.execute('SELECT COUNT(*) AS n FROM incidents').fetchone()['n'],1)
             self.assertEqual(c.get('/api/incidents').status_code,401)
             self.assertEqual(c.post('/api/browser/stop',headers=headers(a)).status_code,200)
