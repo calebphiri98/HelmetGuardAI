@@ -1,0 +1,8 @@
+HelmetGuard AI — model provenance
+Model: fine-tuned Ultralytics YOLOv8n, exported to ONNX by the original project.
+Model metadata: AGPL-3.0 License (https://ultralytics.com/license)
+Original dataset: Hard Hat Workers v13, Northeastern University - China, via Roboflow Universe (listed as Public Domain).
+https://universe.roboflow.com/joseph-nelson/hard-hat-workers/dataset/13
+ONNX SHA256: a3d3f1c684f1d3dbf4acef68d68761bfe41744c5ea81e91d5b10e613283a0705
+The model is not included in this source patch. Obtain the existing verified local export from the project owner.
+Public distribution requires the applicable license notices and corresponding source obligations to be satisfied by the project owner. See https://www.gnu.org/licenses/agpl-3.0.html and https://docs.ultralytics.com/help/contributing/.

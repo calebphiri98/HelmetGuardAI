@@ -1,0 +1,109 @@
+'use strict';
+const $=id=>document.getElementById(id);
+const views={waiting:['—','Ready to check','Start the camera to check your helmet.'],checking:['…','Checking…','Hold still and face the camera.'],uncertain:['!','Please try again','Stand alone and keep your head clearly visible.'],allowed:['✓','You can enter','Helmet detected.'],denied:['×','You cannot enter','You are not wearing a helmet.']};
+const MAX_APPROVAL_AGE=6000,MAX_RESPONSE_AGE=15000,MAX_OVERLAY_AGE=2500,ROUND_PAUSE=2000;
+let stream=null,worker=null,configReady=true,active=false,requesting=false,epoch=0,timer=null;
+let pending=null,job=0;const check=new HelmetCore.Check();
+let overlayUntil=0,validUntil=0,currentDecision='waiting',phase='idle';
+let ctx=null,buffers={},audioLoad=null,source=null,audioFinish=null,voiceProblem=false;
+const canvas=document.createElement('canvas');
+function show(state){currentDecision=state;const v=views[state]||views.waiting;$('decision-panel').dataset.state=state;['decision-icon','decision-title','decision-text'].forEach((k,i)=>$(k).textContent=v[i])}
+function message(text){$('error').textContent=text||'';$('error').hidden=!text}
+function status(text){if($('detection-status').textContent!==text)$('detection-status').textContent=text}
+function buttons(){ $('start').hidden=active||requesting;$('start').disabled=!configReady||active||requesting;$('stop').hidden=!active&&!requesting;$('sound').hidden=!voiceProblem; }
+function cameraState(text,running=false){$('camera-state').textContent=text;$('camera-state').classList.toggle('running',running)}
+function clearOverlay(){ $('detection-overlay').hidden=true;overlayUntil=0; }
+function preview(on){$('capture').hidden=!on;$('placeholder').hidden=on;$('live-tag').hidden=!on;if(!on)clearOverlay()}
+function closeTracks(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('capture').srcObject=null}
+function closeWorker(){if(worker){worker.terminate();worker=null}if(pending){const p=pending;pending=null;clearTimeout(p.timer);p.reject(Error('Check stopped'))}}
+function workerCall(type,fields={},transfer=[]){if(!worker)return Promise.reject(Error('AI engine not running'));if(pending)return Promise.reject(Error('Inference already running'));return new Promise((resolve,reject)=>{const id=++job;const timer=setTimeout(()=>{closeWorker();reject(Error('AI processing timed out. Try again.'))},type==='load'?120000:30000);pending={id,resolve,reject,timer};try{worker.postMessage({id,type,...fields},transfer)}catch(e){clearTimeout(timer);pending=null;reject(e)}})}
+function openWorker(){worker=new Worker('/inference-worker.js');worker.onmessage=({data:m})=>{if(!pending||m.id!==pending.id)return;const p=pending;pending=null;clearTimeout(p.timer);m.error?p.reject(Error(m.error)):p.resolve(m)};worker.onerror=()=>closeWorker()}
+function stopVoice(){if(audioFinish)audioFinish(false);else if(source){try{source.stop()}catch{}source=null}}
+function stop(){epoch++;active=false;requesting=false;phase='idle';clearTimeout(timer);closeWorker();check.reset();closeTracks();stopVoice();show('waiting');preview(false);validUntil=0;cameraState('Camera off');status('');buttons()}
+function audioProblem(){voiceProblem=true;buttons();message('Sound unavailable. Use Enable sound or read the result.')}
+function bounded(p,ms){let id;return Promise.race([p,new Promise((_,reject)=>{id=setTimeout(()=>reject(Error('Timed out')),ms)})]).finally(()=>clearTimeout(id))}
+// Call resume synchronously from the Start Camera / Enable sound gesture.
+async function prepareAudio(){
+  try{
+    ctx ||= new (window.AudioContext||window.webkitAudioContext)();
+    const resumed=ctx.resume();
+    if(!audioLoad){audioLoad=Promise.all(['allowed','denied'].map(async k=>{if(!buffers[k]){const r=await fetch('/audio/'+k+'.wav');if(!r.ok)throw Error('Voice clip missing');buffers[k]=await ctx.decodeAudioData(await r.arrayBuffer())}})).catch(e=>{audioLoad=null;throw e})}
+    await bounded(Promise.all([resumed,audioLoad]),8000);
+    if(ctx.state!=='running')throw Error('Audio suspended');
+    voiceProblem=false;buttons();message('');return true;
+  }catch{audioProblem();return false}
+}
+async function announce(state,version,deadline){
+  if(!active||version!==epoch)return false;
+  if(!ctx||!buffers[state]||ctx.state!=='running'){
+    if(!await prepareAudio())return false;
+  }
+  if(!active||version!==epoch)return false;
+  if(state==='allowed'&&performance.now()>=deadline)return false;
+  return new Promise(resolve=>{
+    let node,watchdog,settled=false;
+    const finish=ok=>{if(settled)return;settled=true;clearTimeout(watchdog);if(node){node.onended=null;if(!ok)try{node.stop()}catch{}try{node.disconnect()}catch{}}if(source===node)source=null;if(audioFinish===finish)audioFinish=null;resolve(ok)};
+    try{node=ctx.createBufferSource();source=node;audioFinish=finish;node.buffer=buffers[state];node.connect(ctx.destination);node.onended=()=>finish(true);watchdog=setTimeout(()=>finish(false),Math.max(3000,(node.buffer.duration||4)*1000+1500));node.start()}catch{finish(false)}
+  });
+}
+function renderOverlay(s,age){
+  clearOverlay();
+  // Do not paint boxes from an old image onto a newer moving live feed.
+  if(age>=MAX_OVERLAY_AGE||!s.width||!s.height||!Array.isArray(s.detections))return;
+  const el=$('detection-overlay');el.width=s.width;el.height=s.height;
+  const pen=el.getContext('2d');pen.clearRect(0,0,el.width,el.height);pen.lineWidth=2;pen.font='14px sans-serif';
+  for(const d of s.detections){if(!Array.isArray(d.box)||d.box.length!==4)continue;const [x1,y1,x2,y2]=d.box;
+    if(![x1,y1,x2,y2].every(Number.isFinite))continue;
+    const color=d.class===0?'#e45346':'#24ae69';pen.strokeStyle=color;pen.fillStyle=color;pen.strokeRect(x1,y1,x2-x1,y2-y1);
+    const label=(d.class===0?'head':'helmet')+' '+Number(d.confidence).toFixed(2);const y=Math.max(18,y1);pen.fillRect(x1,y-18,pen.measureText(label).width+8,18);pen.fillStyle='#fff';pen.fillText(label,x1+4,y-4);
+  }
+  el.hidden=false;overlayUntil=performance.now()+Math.min(1200,MAX_OVERLAY_AGE-age);
+}
+
+function expireDecision(){if(validUntil&&performance.now()>=validUntil){validUntil=0;show('checking')}}
+function transient(text){validUntil=0;show('checking');clearOverlay();status(text)}
+function schedule(version,delay){if(active&&version===epoch){clearTimeout(timer);timer=setTimeout(()=>capture(version),delay)}}
+async function completeRound(state,started,version){
+  phase='announcing';validUntil=state==='allowed'?started+MAX_APPROVAL_AGE:0;show(state);status('');
+  const spoken=await announce(state,version,validUntil);
+  if(!active||version!==epoch)return;
+  if(!spoken){if(state==='allowed'&&performance.now()>=validUntil){show('checking')}else audioProblem()}
+  // No new inference during playback or the two-second pause. The camera stays live.
+  phase='pause';timer=setTimeout(()=>{if(!active||version!==epoch)return;check.reset();validUntil=0;clearOverlay();show('checking');status('');phase='checking';capture(version)},ROUND_PAUSE);
+}
+async function capture(version){
+ if(!active||version!==epoch||phase!=='checking')return;
+ try{
+  const video=$('capture');if(video.readyState<2||!video.videoWidth){transient('Waiting for camera frames…');schedule(version,500);return}
+  const scale=Math.min(1,640/Math.max(video.videoWidth,video.videoHeight));const w=Math.round(video.videoWidth*scale),h=Math.round(video.videoHeight*scale);
+  const g=HelmetCore.geometry(w,h),started=performance.now();canvas.width=canvas.height=640;const pen=canvas.getContext('2d',{willReadFrequently:true});pen.fillStyle='rgb(114,114,114)';pen.fillRect(0,0,640,640);pen.drawImage(video,g.left,g.top,g.rw,g.rh);
+  const input=HelmetCore.tensorFromRGBA(pen.getImageData(0,0,640,640).data);
+  const s=await workerCall('infer',{input:input.buffer,geometry:g},[input.buffer]);if(!active||version!==epoch)return;
+  const age=performance.now()-started;
+  if(age>=MAX_APPROVAL_AGE){check.reset();transient('This device is processing slowly. Hold still or try another device.');return}
+  renderOverlay({width:w,height:h,detections:s.detections},age);
+  const state=check.update(s.detections,w,h,started);status('');
+  if(state==='allowed'||state==='denied')await completeRound(state,started,version);else show(state);
+ }catch(e){if(active&&version===epoch){stop();message('AI check failed: '+e.message)}}finally{if(active&&version===epoch&&phase==='checking')schedule(version,450)}
+}
+$('start').onclick=async()=>{
+  if(active||requesting||!configReady)return;
+  if(!navigator.mediaDevices?.getUserMedia){message('Camera access requires HTTPS or localhost.');return}
+  requesting=true;buttons();const version=++epoch;message('');cameraState('Starting…');
+  try{
+    const audio=prepareAudio();
+    const local=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:'user'},audio:false});
+    if(version!==epoch){local.getTracks().forEach(t=>t.stop());return}
+    stream=local;const video=$('capture');video.srcObject=stream;preview(true);await video.play();if(version!==epoch)return;
+    for(const track of local.getVideoTracks())track.addEventListener('ended',()=>{if(version===epoch){stop();message('Camera disconnected. Start Camera again.')}});
+    cameraState('Camera live',true);status('Loading AI model on this device…');show('checking');
+    openWorker();await workerCall('load');if(version!==epoch)return;
+    check.reset();validUntil=0;active=true;requesting=false;phase='checking';buttons();show('checking');status('');await audio;if(active&&version===epoch)capture(version);
+  }catch(e){if(version===epoch){stop();message(e.status===429?'All camera sessions are busy. Try again shortly.':e.message||'Camera permission denied.')}}finally{if(version===epoch){requesting=false;buttons()}}
+};
+$('stop').onclick=stop;
+$('sound').onclick=()=>prepareAudio();
+$('admin-link').onclick=()=>stop();window.addEventListener('pagehide',stop);
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&(active||requesting)){stop();message('Camera stopped when the page was hidden. Click Start Camera to resume.')}});
+setInterval(()=>{if(active){expireDecision();if(overlayUntil&&performance.now()>overlayUntil)clearOverlay()}},250);
+buttons();

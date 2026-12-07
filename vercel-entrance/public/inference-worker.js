@@ -1,0 +1,7 @@
+'use strict';
+importScripts('/runtime/ort.wasm.min.js','/detection-core.js');
+ort.env.wasm.numThreads=1;ort.env.wasm.wasmPaths=new URL('/runtime/',self.location.href).href;
+let session=null,loading=null;
+const expected='a3d3f1c684f1d3dbf4acef68d68761bfe41744c5ea81e91d5b10e613283a0705';
+async function load(){if(session)return;if(!loading)loading=(async()=>{const r=await fetch('/models/helmet_detector.onnx');if(!r.ok)throw Error('Model download failed');const bytes=await r.arrayBuffer();const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');if(digest!==expected)throw Error('Model integrity check failed');session=await ort.InferenceSession.create(bytes,{executionProviders:['wasm'],graphOptimizationLevel:'all'});if(session.inputNames.length!==1||session.outputNames.length!==1)throw Error('Unexpected model contract');})();try{await loading}catch(e){loading=null;session=null;throw e}}
+self.onmessage=async({data:m})=>{try{await load();if(m.type==='load'){postMessage({id:m.id,ready:true});return}if(m.type!=='infer')throw Error('Unknown operation');const input=new ort.Tensor('float32',new Float32Array(m.input),[1,3,640,640]);const result=await session.run({[session.inputNames[0]]:input});const output=result[session.outputNames[0]];const detections=HelmetCore.decode(output.data,output.dims,m.geometry);postMessage({id:m.id,detections});}catch(e){postMessage({id:m.id,error:String(e.message||e)})}};
