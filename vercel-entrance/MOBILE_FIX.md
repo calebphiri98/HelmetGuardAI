@@ -1,10 +1,27 @@
-# Mobile browser inference update
+# Browser compatibility recovery
 
-Apply over the existing project root. This changes only `vercel-entrance`, not the Render backend, Neon database, admin account, or model.
+This patch replaces only Vercel entrance files. It restores the previous single-threaded WASM initialization (no COOP/COEP headers), removes technical diagnostics from the public interface, and keeps detailed diagnostics in the browser console. The desktop still uses the verified 640 model. The mobile version uses a separate 320 export from the same original checkpoint. The original files and Render/Neon admin system are not changed.
 
-- The original confirmation window reset after 3 seconds between captured frames. It now tolerates up to 8 seconds, with an overall helmet confirmation window of 15 seconds. Three consistent helmet observations are still required.
-- Individual results older than 6 seconds are still rejected; slow devices get a visible explanation. No threshold or model weights changed.
-- The Vercel response headers enable cross-origin isolation. On supported devices with at least four reported logical processors, the worker requests two CPU threads. On initialization failure it retries once in a fresh single-thread worker. Local Python HTTP serving without isolation still uses one thread.
-- The page reports model download, verification, initialization and last frame latency; unclear framing and missing detections are distinguished. The audio logic and two-second pause remain unchanged.
+## Local export (one time)
+From the repository root in PowerShell:
 
-Run `npm.cmd test` and `npm.cmd run build` in `vercel-entrance`. Test on the deployed HTTPS website in a regular updated phone browser, not an embedded social-media browser. The local tests simulate slow frames and audio; physical phone testing and real multi-thread WASM performance remain unverified. If every frame takes six seconds or longer, the application will not approve entry; use the existing server-side Render version as a fallback or evaluate a smaller browser inference export separately.
+```powershell
+$py = "$env:USERPROFILE\Downloads\HelmetDetection\.venv\Scripts\python.exe"
+& $py -m pip install onnx
+& $py vercel-entrance/export_mobile.py
+```
+
+The export checks the parent checkpoint SHA256, class names, ONNX graph, input shape and CPU forward-pass output shape. No training occurs. It writes `public/models/helmet_detector_320.onnx` and `public/models/mobile-model.json`. The original model is not overwritten. The 320-pixel model has one quarter of the input pixels of the 640 model, but actual speed and accuracy are not established by this ratio. The original test metrics apply to 640, not 320. Evaluate the new resolution before making safety claims. The export must be performed locally; this patch does not contain the new model.
+
+```powershell
+cd vercel-entrance
+npm.cmd test
+npm.cmd run build
+py -m http.server 8080 --bind 127.0.0.1 --directory dist
+```
+
+Desktop uses 640; mobile browsers identified by mobile user agent use 320. If the mobile model is missing, initialization fails, or two consecutive results exceed the 6s freshness bound, users get a simple link to the original Render browser page, with a notice that the server receives camera images. No automatic upload or redirect. Results with uncertain detections cannot grant entry. Both versions keep the audio-completion + two-second cycle. Public camera checks remain advisory, not physical access control.
+
+Commit the export script, manifest and mobile model alongside the changed code after meeting applicable model redistribution/license conditions (see model NOTICE). The build verifies both model fingerprints. If export fails, desktop recovery can still be deployed without the mobile files; mobile visitors will be offered the server fallback. Do not commit `.env`, data, node_modules or dist.
+
+The automated JavaScript tests use synthetic detections and simulated camera/worker/audio events. Real mobile inference speed, real camera/audio behavior and 320 model accuracy require validation on devices. Render may still sleep on fallback.
