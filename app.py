@@ -268,13 +268,12 @@ app.add_middleware(TrustedHostMiddleware,allowed_hosts=[HOST] if PRODUCTION else
 # Deny by default: only the worker interface and its specific API operations are public.
 PUBLIC = {
     ('GET','/'), ('GET','/entry'), ('GET','/entry.html'),
-    ('GET','/entry.css'), ('GET','/entry.js'),
+    ('GET','/entry.css'),
     ('GET','/audio/allowed.wav'), ('GET','/audio/denied.wav'),
     ('GET','/login'), ('GET','/login.css'), ('GET','/login.js'),
     ('GET','/browser'), ('GET','/browser-entry.js'), ('GET','/api/browser/config'), ('GET','/health'),
     ('POST','/api/browser/start'), ('POST','/api/browser/frame'), ('POST','/api/browser/stop'),
-    ('POST','/api/auth/login'), ('GET','/api/entry/status'),
-    ('GET','/api/entry/frame'), ('POST','/api/entry/start'), ('POST','/api/entry/stop')
+    ('POST','/api/auth/login')
 }
 
 @app.middleware('http')
@@ -671,7 +670,7 @@ def browser_page(): return FileResponse(ROOT/'static'/'browser-entry.html')
 @app.get('/')
 @app.get('/entry')
 @app.get('/entry.html')
-def entry_page(): return FileResponse(ROOT/'static'/('browser-entry.html' if PRODUCTION else 'entry.html'))
+def entry_page(): return browser_page()
 
 @app.get('/admin')
 def admin_page(): return FileResponse(ROOT/'static'/'index.html')
