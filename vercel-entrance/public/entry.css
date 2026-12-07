@@ -7,3 +7,100 @@
 
 /* Minimal browser checkpoint; the existing local and admin pages are unchanged. */
 .simple-check main{max-width:1080px;padding-top:34px}.simple-check .intro{margin-bottom:24px}.simple-check .intro h1{font-size:clamp(26px,4vw,40px);letter-spacing:-1.2px;margin:0 0 8px}.simple-check .intro p{font-size:15px}.simple-check .workspace{grid-template-columns:1.35fr 1fr;gap:20px}.simple-check .panel-head h2{margin:0;font-size:17px}.simple-check .decision-panel{justify-content:center;position:relative;min-height:280px}.simple-check .result-label{position:absolute;top:22px;left:22px;font-size:16px;letter-spacing:0;margin:0;color:var(--navy)}.simple-check .decision-panel h3{font-size:clamp(26px,4vw,42px);letter-spacing:-1.3px;line-height:1.12;margin:10px 0;color:var(--status)}.simple-check .processing-notice{font-size:12px;line-height:1.5;color:var(--muted);margin:12px 0 0}.simple-check .controls{margin-top:12px}.simple-check .message{min-height:0}.simple-check .detection-status{min-height:0;margin-top:9px}.simple-check .footnote span:first-child{font-weight:400;letter-spacing:0}.simple-check .decision-icon{margin-top:38px}.simple-check .decision-panel p{min-height:0}.simple-check .feed{border-radius:8px}.simple-check .decision-panel[data-state=allowed]{background:#f7fcf8}.simple-check .decision-panel[data-state=denied]{background:#fff9f8}@media(max-width:760px){.simple-check main{padding-top:24px}.simple-check .workspace{grid-template-columns:1fr;gap:14px}.simple-check .decision-panel{min-height:220px;padding:20px}.simple-check .result-label{top:16px;left:16px}.simple-check .decision-icon{margin-top:22px;width:65px;height:65px;font-size:34px}}
+
+
+/* Entrance presentation only — camera, overlay and decision hooks are unchanged. */
+:root {
+  font-family: 'DM Sans', 'Segoe UI', system-ui, sans-serif;
+  color: #17283c;
+  background: #f7f8fa;
+  --muted: #596b7d;
+  --border: #e0e5eb;
+}
+.simple-check {
+  min-height: 100vh;
+  min-height: 100svh;
+  background: #f7f8fa;
+}
+.simple-check main {
+  width: 100%;
+  max-width: 1080px;
+  padding: clamp(36px, 7vh, 74px) 24px 24px;
+}
+.simple-check .intro {
+  text-align: center;
+  margin: 0 auto clamp(26px, 4vw, 40px);
+  max-width: 760px;
+}
+.simple-check .intro h1 {
+  font-size: clamp(28px, 4.5vw, 44px);
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 1.14;
+  margin: 0 0 10px;
+  text-wrap: balance;
+}
+.simple-check .intro p {
+  font-size: clamp(14px, 1.7vw, 16px);
+  line-height: 1.6;
+  text-wrap: balance;
+}
+.simple-check .workspace {
+  grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.simple-check .camera-panel, .simple-check .decision-panel {
+  min-width: 0;
+  border-radius: 16px;
+  padding: 22px;
+  box-shadow: 0 4px 18px rgba(20, 38, 60, .035);
+}
+.simple-check .panel-head { margin-bottom: 15px; }
+.simple-check .panel-head h2, .simple-check .result-label {
+  font-size: 16px;
+  font-weight: 700;
+}
+.simple-check .feed { border-radius: 11px; }
+.simple-check .controls { margin-top: 15px; }
+.simple-check .controls button {
+  min-height: 44px;
+  padding: 11px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 9px;
+}
+.simple-check .decision-panel h3 {
+  font-size: clamp(28px, 3.2vw, 40px);
+  font-weight: 700;
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+.simple-check .footnote {
+  justify-content: center;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-top: 19px;
+}
+.simple-check .quiet-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 20px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.simple-check .quiet-footer span { padding: 0; }
+.simple-check .quiet-footer .admin { font-size: 12px; font-weight: 500; }
+.simple-check .quiet-footer .admin:hover { text-decoration: underline; }
+@media (max-width: 760px) {
+  .simple-check main { padding: 32px 16px 22px; }
+  .simple-check .intro { margin-bottom: 24px; }
+  .simple-check .workspace { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .simple-check .camera-panel, .simple-check .decision-panel { padding: 16px; }
+  .simple-check .decision-panel { min-height: 220px; }
+  .simple-check .result-label { top: 16px; left: 16px; }
+  .simple-check .controls button { flex: 1 1 auto; }
+}
