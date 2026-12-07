@@ -10,7 +10,6 @@ const canvas=document.createElement('canvas');
 function show(state){currentDecision=state;const v=views[state]||views.waiting;$('decision-panel').dataset.state=state;['decision-icon','decision-title','decision-text'].forEach((k,i)=>$(k).textContent=v[i])}
 function message(text){$('error').textContent=text||'';$('error').hidden=!text}
 function status(text){if(text)console.debug('[HelmetGuard]',text)}
-function fallback(on){$('online-fallback').hidden=!on}
 function isMobile(){return navigator.userAgentData?.mobile===true||/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent||'')||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)}
 function buttons(){ $('start').hidden=active||requesting;$('start').disabled=!configReady||active||requesting;$('stop').hidden=!active&&!requesting;$('sound').hidden=!voiceProblem; }
 function cameraState(text,running=false){$('camera-state').textContent=text;$('camera-state').classList.toggle('running',running)}
@@ -24,7 +23,7 @@ async function initializeWorker(version){
   openWorker();return await workerCall('load',{preferMobile:isMobile()});
 }
 function stopVoice(){if(audioFinish)audioFinish(false);else if(source){try{source.stop()}catch{}source=null}}
-function stop(){epoch++;active=false;requesting=false;phase='idle';lastTiming='';lastHint='';slowCount=0;fallback(false);clearTimeout(timer);closeWorker();check.reset();closeTracks();stopVoice();show('waiting');preview(false);validUntil=0;cameraState('Camera off');status('');buttons()}
+function stop(){epoch++;active=false;requesting=false;phase='idle';lastTiming='';lastHint='';slowCount=0;clearTimeout(timer);closeWorker();check.reset();closeTracks();stopVoice();show('waiting');preview(false);validUntil=0;cameraState('Camera off');status('');buttons()}
 function audioProblem(){voiceProblem=true;buttons();message('Sound is off. Tap Enable sound to hear the result.')}
 function bounded(p,ms){let id;return Promise.race([p,new Promise((_,reject)=>{id=setTimeout(()=>reject(Error('Timed out')),ms)})]).finally(()=>clearTimeout(id))}
 // Call resume synchronously from the Start Camera / Enable sound gesture.
@@ -87,19 +86,19 @@ async function capture(version){
   const age=performance.now()-started;
   const detections=Array.isArray(s.detections)?s.detections:[];
   lastTiming='Last check: '+(age/1000).toFixed(1)+'s · '+inputSize+'px';
-  if(age>=MAX_APPROVAL_AGE){check.reset();lastHint='Stale result discarded';transient(lastTiming+' · '+lastHint);if(++slowCount>=2){stop();fallback(true);message('This check is taking too long. Try online detection.');}return}slowCount=0;
+  if(age>=MAX_APPROVAL_AGE){check.reset();lastHint='Stale result discarded';transient(lastTiming+' · '+lastHint);if(++slowCount>=2){stop();message('This check is taking too long. Tap Start Camera to try again.');}return}slowCount=0;
   renderOverlay({width:w,height:h,detections:s.detections},age);
   const state=check.update(detections,w,h,started);
   const kind=HelmetCore.classify(detections,w,h);
   const hint=kind==='waiting'?'No confident head or helmet detected.':kind==='uncertain'?'Center one head in the camera view.':kind==='allowed'?'Helmet detected; confirming…':'Head detected; confirming…';
   lastHint=hint;status(lastTiming+' · '+hint);
   if(state==='allowed'||state==='denied')await completeRound(state,started,version);else show(state);
- }catch(e){if(active&&version===epoch){console.warn('[HelmetGuard]',e);stop();fallback(true);message('Unable to complete the check. Try again or use online detection.')}}finally{if(active&&version===epoch&&phase==='checking')schedule(version,450)}
+ }catch(e){if(active&&version===epoch){console.warn('[HelmetGuard]',e);stop();message('Unable to complete the check. Tap Start Camera to try again.')}}finally{if(active&&version===epoch&&phase==='checking')schedule(version,450)}
 }
 $('start').onclick=async()=>{
   if(active||requesting||!configReady)return;
   if(!navigator.mediaDevices?.getUserMedia){message('Camera access requires HTTPS or localhost.');return}
-  requesting=true;buttons();const version=++epoch;message('');fallback(false);cameraState('Starting…');
+  requesting=true;buttons();const version=++epoch;message('');cameraState('Starting…');
   try{
     const audio=prepareAudio();
     const local=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:'user'},audio:false});
@@ -109,7 +108,7 @@ $('start').onclick=async()=>{
     cameraState('Camera live',true);status('Loading AI model on this device…');show('checking');
     const info=await initializeWorker(version);if(version!==epoch)return;inputSize=info.size||640;if(![320,640].includes(inputSize))throw Error('Unsupported model input');
     check.reset();validUntil=0;active=true;requesting=false;phase='checking';buttons();show('checking');status('');await audio;if(active&&version===epoch)capture(version);
-  }catch(e){if(version===epoch){console.warn('[HelmetGuard]',e);stop();if(e.name==='NotAllowedError'||e.name==='NotFoundError'){message('Camera unavailable. Check your camera permissions and try again.')}else{fallback(true);message('Unable to start the check. Try again or use online detection.')}}}finally{if(version===epoch){requesting=false;buttons()}}
+  }catch(e){if(version===epoch){console.warn('[HelmetGuard]',e);stop();if(e.name==='NotAllowedError'||e.name==='NotFoundError'){message('Camera unavailable. Check your camera permissions and try again.')}else{message('Unable to start the check. Tap Start Camera to try again.')}}}finally{if(version===epoch){requesting=false;buttons()}}
 };
 $('stop').onclick=stop;
 $('sound').onclick=()=>prepareAudio();
