@@ -11,6 +11,25 @@ function decode(data,dims,g){if(dims.length!==3||dims[0]!==1||dims[1]!==6||dims[
  return kept.map(d=>({...d,box:d.box.map((v,i)=>Math.trunc(Math.max(0,Math.min(i%2?g.h:g.w,(v-(i%2?g.top:g.left))/g.r))))})).filter(d=>d.box[2]>d.box[0]&&d.box[3]>d.box[1]);
 }
 function classify(d,w,h){if(!d.length)return 'waiting';if(d.length!==1)return 'uncertain';const [x1,y1,x2,y2]=d[0].box,cx=(x1+x2)/(2*w),cy=(y1+y2)/(2*h);if(cx<.25||cx>.75||cy<.10||cy>.85||x2-x1<.08*w||y2-y1<.08*h)return 'uncertain';return d[0].class===1?'allowed':d[0].class===0?'denied':'uncertain'}
-class Check{constructor(){this.reset()}reset(){this.last=null;this.since=null;this.hits=0;this.head=[]}update(d,w,h,t){if(this.last!==null&&(t<=this.last||t-this.last>3000))this.reset();this.last=t;const k=classify(d,w,h);this.head=this.head.filter(a=>t-a<=3000);if(k==='allowed'){if(this.since===null){this.since=t;this.hits=1}else this.hits++;if(this.hits>=3&&t-this.since>=1000){this.head=[];return 'allowed'}}else{this.since=null;this.hits=0}if(k==='denied'){this.head.push(t);if(this.head.length>=2&&t-this.head[0]>=250)return 'denied'}return k==='uncertain'?'uncertain':'checking'}}
+// A phone may need several seconds per inference. Keep the observation
+// spacing separate from the maximum age of each individual result (UI).
+const MAX_GAP=8000,MAX_ROUND=15000;
+class Check{
+ constructor(){this.reset()}
+ reset(){this.last=null;this.since=null;this.hits=0;this.head=[]}
+ update(d,w,h,t){
+  if(this.last!==null&&(t<=this.last||t-this.last>MAX_GAP))this.reset();
+  this.last=t;const k=classify(d,w,h);this.head=this.head.filter(a=>t-a<=MAX_GAP);
+  if(k==='allowed'){
+   // A long round cannot accumulate indefinitely; contradictory evidence resets it.
+   this.head=[];
+   if(this.since===null||t-this.since>MAX_ROUND){this.since=t;this.hits=1}else this.hits++;
+   if(this.hits>=3&&t-this.since>=1000)return 'allowed';
+  }else{this.since=null;this.hits=0}
+  if(k==='uncertain')this.head=[];
+  if(k==='denied'){this.head.push(t);if(this.head.length>=2&&t-this.head[0]>=250)return 'denied'}
+  return k==='uncertain'?'uncertain':'checking';
+ }
+}
 const api={SIZE,geometry,tensorFromRGBA,decode,classify,Check,overlap};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.HelmetCore=api;
 })(typeof self!=='undefined'?self:globalThis);
