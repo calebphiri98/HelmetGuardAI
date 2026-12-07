@@ -70,7 +70,7 @@ class EntryAPI(unittest.TestCase):
             def predict(frame,cfg):
                 observed.append((cfg['confidence'],cfg['image_size'])); return frame.copy(),result(0)
             with patch.object(hg.detector,'load'),patch.object(hg.detector,'predict',side_effect=predict),patch.object(hg.cv2,'VideoCapture',FakeCapture),TestClient(hg.app) as c:
-                self.assertIn('Safety starts here',c.get('/').text)
+                self.assertIn('Helmet detection in real time',c.get('/').text)
                 self.assertEqual(c.get('/admin',follow_redirects=False).status_code,303)
                 auth.create_first(hg.DATA,'tester','test-only-password-123')
                 self.assertEqual(c.post('/api/auth/login',json={'username':'tester','password':'test-only-password-123'}).status_code,200)

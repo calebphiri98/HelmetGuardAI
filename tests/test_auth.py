@@ -14,7 +14,10 @@ class Access(unittest.TestCase):
                     db.execute("INSERT INTO incidents(id,created,source,heads,helmets,confidence,image) VALUES('existing','2026-01-01','entry',1,0,.4,'existing.jpg')")
                 self.assertEqual(c.get('/').status_code,200)
                 self.assertEqual(c.get('/entry').status_code,200)
-                self.assertEqual(c.get('/api/entry/status').status_code,200)
+                self.assertEqual(c.get('/api/entry/status').status_code,401)
+                self.assertEqual(c.get('/api/entry/frame').status_code,401)
+                self.assertEqual(c.post('/api/entry/start').status_code,401)
+                self.assertEqual(c.post('/api/entry/stop').status_code,401)
                 self.assertEqual(c.get('/audio/allowed.wav').status_code,200)
                 for p in ['/admin','/admin/','/index.html']:
                     r=c.get(p,follow_redirects=False); self.assertEqual(r.status_code,303,p); self.assertEqual(r.headers['location'],'/login')
